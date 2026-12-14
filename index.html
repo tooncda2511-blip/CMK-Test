@@ -55,6 +55,19 @@
     .job .acts{display:flex;gap:8px;margin-top:9px}
     .job .acts button{border:0;border-radius:9px;padding:8px 13px;font-size:12px;font-weight:800;cursor:pointer;background:#222;color:#fff}
     .job .acts button.ghost{background:#eee;color:#333}
+    .lotrow{display:flex;gap:8px}.lotrow input{flex:1;min-width:0}
+    .scanbtn{flex:0 0 auto;border:0;border-radius:11px;padding:0 16px;background:#222;color:#fff;font-size:14px;font-weight:800;cursor:pointer;white-space:nowrap}
+    .scanmodal{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;padding:14px;z-index:20}
+    .scanmodal.show{display:flex}
+    .scanbox{width:min(520px,100%);background:#111;border-radius:16px;padding:14px;color:#fff}
+    .scanbox h2{margin:2px 0 10px;font-size:16px}
+    #scanReader{width:100%;min-height:120px;border-radius:12px;overflow:hidden;background:#000}
+    #scanReader video{width:100%!important}
+    .scanmsg{font-size:13px;line-height:1.5;margin:10px 2px;color:#ddd}
+    .scanbtns{display:flex;gap:8px;flex-wrap:wrap}
+    .scanbtns .pick,.scanbtns button{margin:0;border:0;border-radius:10px;padding:12px 16px;font-size:13px;font-weight:800;cursor:pointer}
+    .scanbtns .pick{background:var(--red);color:#fff}.scanbtns button{background:#333;color:#fff}
+    .lot-ok{border-color:var(--green)!important;box-shadow:0 0 0 3px rgba(22,131,75,.15)!important}
     @media(min-width:760px){.wrap{padding-top:28px}.logo{width:190px}.panel{min-height:380px}}
   </style>
 </head>
@@ -78,7 +91,10 @@
       <form id="uploadForm" onsubmit="submitUpload(event)">
         <div class="field">
           <label for="lot">Lot Number <span style="color:var(--red)">*</span></label>
-          <input id="lot" name="lot" type="text" placeholder="กรอกเลข Lot" autocomplete="off" required maxlength="80">
+          <div class="lotrow">
+            <input id="lot" name="lot" type="text" placeholder="สแกนบาร์โค้ดหรือพิมพ์เลข Lot" autocomplete="off" required maxlength="80">
+            <button type="button" class="scanbtn" onclick="openScan()">▥ สแกน</button>
+          </div>
         </div>
         <div class="field">
           <label for="uploadTime">วันที่และเวลา Upload</label>
@@ -130,6 +146,17 @@
     </section>
   </main>
   <div class="footer">ROYAL OHM CMK · INTERNAL WORK DOCUMENT SYSTEM</div>
+</div>
+<div class="scanmodal" id="scanModal">
+  <div class="scanbox">
+    <h2>สแกนบาร์โค้ดเลข Lot</h2>
+    <div id="scanReader"></div>
+    <div class="scanmsg" id="scanMsg"></div>
+    <div class="scanbtns">
+      <label class="pick">📷 ถ่ายรูปบาร์โค้ดแทน<input id="scanFile" type="file" accept="image/*" capture="environment" onchange="scanFromPhoto(this.files[0]);this.value=''"></label>
+      <button type="button" onclick="closeScan()">ปิด</button>
+    </div>
+  </div>
 </div>
 <div class="modal" id="imageModal" onclick="closeModal()"><button aria-label="ปิด">×</button><img id="modalImage" alt="ขยายรูปภาพ"></div>
 
@@ -267,6 +294,7 @@
     document.getElementById('photos').value = '';
     renderPreviews();
     selectedFiles.forEach(f=>getCompressed(f)); // เริ่มบีบอัดทันที ไม่รอกดปุ่ม Upload
+    warmUp();
   }
   function renderPreviews(){
     const box = document.getElementById('previews'); box.innerHTML = '';
@@ -332,6 +360,133 @@
   function setStatus(id,message,type){
     const el=document.getElementById(id);el.textContent=message;el.className='status '+type;
   }
+  // ---------- สแกนบาร์โค้ดเลข Lot ----------
+  const SCAN_LIB='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+  let scanner=null, scanning=false;
+  // ถ้าบาร์โค้ดมีตัวอักษรนำหน้า/ต่อท้ายที่ไม่ใช่เลข Lot ให้ตัดตรงนี้ เช่น return text.replace(/^LOT:/i,'')
+  function cleanLot(text){return String(text||'').trim().slice(0,80);}
+  function loadScanLib(){
+    return new Promise((resolve,reject)=>{
+      if(window.Html5Qrcode)return resolve();
+      const s=document.createElement('script');s.src=SCAN_LIB;s.onload=resolve;
+      s.onerror=()=>reject(new Error('LIB'));document.head.appendChild(s);
+    });
+  }
+  function scanConfig(){
+    const F=Html5QrcodeSupportedFormats;
+    return {formatsToSupport:[F.CODE_128,F.CODE_39,F.CODE_93,F.EAN_13,F.EAN_8,F.UPC_A,F.ITF,F.CODABAR,F.QR_CODE,F.DATA_MATRIX],
+      experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false};
+  }
+  function setScanMsg(t){document.getElementById('scanMsg').textContent=t;}
+  async function openScan(){
+    document.getElementById('scanModal').classList.add('show');
+    setScanMsg('กำลังเปิดกล้อง...');
+    try{
+      await loadScanLib();
+    }catch(e){setScanMsg('โหลดตัวสแกนไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต หรือพิมพ์เลข Lot เอง');return;}
+    if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+      setScanMsg('เปิดกล้องสดไม่ได้ในโหมดนี้ (เบราว์เซอร์อนุญาตกล้องเฉพาะหน้าเว็บ https) · กดปุ่ม "ถ่ายรูปบาร์โค้ดแทน" ด้านล่างได้เลย');
+      return;
+    }
+    try{
+      scanner=new Html5Qrcode('scanReader',scanConfig());
+      await scanner.start({facingMode:'environment'},
+        {fps:12,qrbox:(w,h)=>({width:Math.floor(w*0.9),height:Math.floor(Math.min(h,w)*0.5)})},
+        text=>onScanned(text),()=>{});
+      scanning=true;
+      setScanMsg('เล็งบาร์โค้ดให้อยู่ในกรอบ ถือให้นิ่งและไม่ให้แสงสะท้อน');
+    }catch(err){
+      scanner=null;
+      setScanMsg('เปิดกล้องไม่ได้ (อาจยังไม่ได้อนุญาตการใช้กล้อง) · ใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน" หรือพิมพ์เลข Lot เอง');
+    }
+  }
+  async function stopScanner(){
+    if(scanner){
+      try{if(scanning)await scanner.stop();}catch(e){}
+      try{scanner.clear();}catch(e){}
+      scanner=null;scanning=false;
+    }
+  }
+  async function closeScan(){
+    await stopScanner();
+    document.getElementById('scanModal').classList.remove('show');
+  }
+  async function onScanned(text){
+    const lot=cleanLot(text);
+    if(!lot)return;
+    if(navigator.vibrate)navigator.vibrate(60);
+    const input=document.getElementById('lot');
+    input.value=lot;input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.classList.add('lot-ok');setTimeout(()=>input.classList.remove('lot-ok'),2500);
+    await closeScan();
+  }
+  async function scanFromPhoto(file){
+    if(!file)return;
+    try{await loadScanLib();}catch(e){setScanMsg('โหลดตัวสแกนไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต');return;}
+    await stopScanner();
+    setScanMsg('กำลังอ่านบาร์โค้ดจากรูป...');
+    try{
+      const q=new Html5Qrcode('scanReader',scanConfig());
+      const text=await q.scanFile(file,false);
+      try{q.clear();}catch(e){}
+      await onScanned(text);
+    }catch(err){
+      setScanMsg('อ่านบาร์โค้ดจากรูปไม่ได้ ลองถ่ายใหม่ให้เห็นบาร์โค้ดชัด เต็มกรอบ ไม่เบลอ หรือพิมพ์เลข Lot เอง');
+    }
+  }
+
+  // ---------- อัปโหลดแบบขนาน (รูปตั้งแต่ PARALLEL_MIN ขึ้นไป) ----------
+  const PARALLEL_MIN = 3, PARALLEL_LIMIT = 4;
+  async function postJson(body){
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),90000);
+    try{
+      const res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),signal:controller.signal});
+      return await res.json();
+    }finally{clearTimeout(timer);}
+  }
+  async function postJsonRetry(body,retries){
+    for(let a=0;;a++){
+      try{return await postJson(body);}
+      catch(e){
+        if(a>=retries) throw new Error('เชื่อมต่อ Google ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วกด "ลองใหม่"');
+        await new Promise(r=>setTimeout(r,800));
+      }
+    }
+  }
+  async function runPool(items,limit,fn){
+    let next=0,failed=false;
+    const worker=async()=>{
+      while(!failed && next<items.length){
+        const item=items[next++];
+        try{await fn(item);}catch(e){failed=true;throw e;}
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(limit,items.length)},worker));
+  }
+  async function apiUploadParallel(job){
+    const {lot,size,images}=job.payload;
+    job.created=job.created||new Array(images.length);
+    job.done=job.created.filter(Boolean).length;           // ลองใหม่แล้วข้ามรูปที่ส่งไปแล้ว
+    const pending=images.map((_,i)=>i).filter(i=>!job.created[i]);
+    await runPool(pending,PARALLEL_LIMIT,async i=>{
+      const r=await postJsonRetry({key:API_KEY,action:'put',lot:lot,index:i+1,image:images[i]},1);
+      if(!r||!r.ok) throw new Error((r&&r.error)||'ส่งรูปไม่สำเร็จ');
+      job.created[i]=r.file; job.done++;
+    });
+    const c=await postJsonRetry({key:API_KEY,action:'commit',lot:lot,size:size,files:job.created},2);
+    if(!c||!c.ok) throw new Error((c&&c.error)||'บันทึกลงฐานข้อมูลไม่สำเร็จ');
+    return c.result;
+  }
+  // อุ่นเครื่อง Apps Script ล่วงหน้า ลดเวลารอครั้งแรก
+  let lastWarm=0;
+  function warmUp(){
+    if(!apiReady()||Date.now()-lastWarm<60000)return;
+    lastWarm=Date.now();
+    fetch(API_URL+'?action=ping',{mode:'no-cors'}).catch(()=>{});
+  }
+  warmUp();
+
   // ---------- คิวอัปโหลดเบื้องหลัง + หลอดสถานะ ----------
   const jobs=[]; let jobSeq=0, jobRunning=false;
   function enqueueJob(data){
@@ -351,7 +506,10 @@
     job.el.className='job '+(job.state==='done'?'done':job.state==='error'?'error':'');
     x.acts.innerHTML='';
     if(job.state==='queued') x.s.textContent='รอคิวอัปโหลด...';
-    else if(job.state==='sending') x.s.textContent=job.progress<90?'กำลังส่งรูปและบันทึกลง Google Drive...':'กำลังบันทึกขั้นสุดท้าย... (อย่าปิดหน้านี้)';
+    else if(job.state==='sending'){
+      if(job.parallel) x.s.textContent=job.done<job.count?'กำลังส่งรูป '+job.done+'/'+job.count+' ... (อย่าปิดหน้านี้)':'กำลังบันทึกลงฐานข้อมูล... (อย่าปิดหน้านี้)';
+      else x.s.textContent=job.progress<90?'กำลังส่งรูปและบันทึกลง Google Drive...':'กำลังบันทึกขั้นสุดท้าย... (อย่าปิดหน้านี้)';
+    }
     else if(job.state==='done'){
       const r=job.result||{};
       x.s.textContent='✓ อัปโหลดสำเร็จ'+(r.timestamp?' · '+r.timestamp:'')+(r.replaced?' · แทนที่รูปเดิม '+r.replaced+' รายการ':'');
@@ -365,22 +523,29 @@
   function addJobBtn(job,label,ghost,fn){
     const b=document.createElement('button');b.type='button';b.textContent=label;if(ghost)b.className='ghost';b.onclick=fn;job.els.acts.appendChild(b);
   }
-  function removeJob(job){const i=jobs.indexOf(job);if(i>=0)jobs.splice(i,1);job.el.remove();}
+  function removeJob(job){
+    const i=jobs.indexOf(job);if(i>=0)jobs.splice(i,1);job.el.remove();
+    const ids=(job.created||[]).filter(Boolean).map(f=>f.fileId);
+    if(job.state==='error'&&ids.length) postJson({key:API_KEY,action:'abort',fileIds:ids}).catch(()=>{}); // เก็บกวาดไฟล์ที่ส่งไปแล้วแต่ยกเลิก
+  }
   function pumpJobs(){
     if(jobRunning)return;
     const job=jobs.find(j=>j.state==='queued');
     if(job)runJob(job);
   }
   async function runJob(job){
-    jobRunning=true;job.state='sending';job.progress=2;
-    const t0=Date.now(), est=2500+1500*job.count; // เวลาโดยประมาณ ใช้ขยับหลอด (ฝั่ง Google ไม่ส่งความคืบหน้ากลับมา)
+    jobRunning=true;job.state='sending';job.progress=Math.max(job.progress,2);
+    job.parallel=job.count>=PARALLEL_MIN; job.done=job.done||0;
+    const t0=Date.now(), est=2500+1500*job.count;
     const timer=setInterval(()=>{
-      job.progress=Math.min(95,Math.max(job.progress,95*(1-Math.exp(-1.6*(Date.now()-t0)/est))));
+      // แบบขนาน: หลอดขยับตามจำนวนรูปที่ส่งเสร็จจริง / แบบรวม: ประมาณจากเวลา
+      const target=job.parallel?Math.min(95,(job.done+0.85)/(job.count+1)*100):95*(1-Math.exp(-1.6*(Date.now()-t0)/est));
+      job.progress=Math.min(95,Math.max(job.progress,job.progress+(target-job.progress)*0.25));
       updateJobEl(job);
     },150);
     try{
-      job.result=await apiUpload(job.payload);
-      job.state='done';job.progress=100;job.payload=null; // คืนหน่วยความจำรูป
+      job.result=job.parallel?await apiUploadParallel(job):await apiUpload(job.payload);
+      job.state='done';job.progress=100;job.payload=null;job.created=null; // คืนหน่วยความจำรูป
     }catch(err){
       job.state='error';job.error=(err&&err.message)||'อัปโหลดไม่สำเร็จ';
     }finally{
