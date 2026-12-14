@@ -61,16 +61,17 @@
     .scanmodal.show{display:flex}
     .scanbox{width:min(520px,100%);background:#111;border-radius:16px;padding:14px;color:#fff}
     .scanbox h2{margin:2px 0 10px;font-size:16px}
-    #scanReader{width:100%;min-height:120px;border-radius:12px;overflow:hidden;background:#000}
-    #scanReader video{width:100%!important}
     .scanmsg{font-size:13px;line-height:1.5;margin:10px 2px;color:#ddd}
     .scanbtns{display:flex;gap:8px;flex-wrap:wrap}
     .scanbtns .pick,.scanbtns button{margin:0;border:0;border-radius:10px;padding:12px 16px;font-size:13px;font-weight:800;cursor:pointer}
     .scanbtns .pick{background:var(--red);color:#fff}.scanbtns button{background:#333;color:#fff}
     .lot-ok{border-color:var(--green)!important;box-shadow:0 0 0 3px rgba(22,131,75,.15)!important}
     #nativeWrap video{width:100%;max-height:60vh;border-radius:12px;background:#000;display:block;object-fit:cover}
-    #nativeWrap{position:relative}#nativeWrap:after{content:"";position:absolute;left:6%;right:6%;top:36%;bottom:36%;border:2px solid rgba(255,255,255,.85);border-radius:10px;pointer-events:none}
+    #nativeWrap{position:relative}#nativeWrap:after{content:"";position:absolute;left:5%;right:5%;top:40%;bottom:40%;border:2px solid #4ade80;border-radius:8px;box-shadow:0 0 0 9999px rgba(0,0,0,.35);pointer-events:none}
     #zoomRange{width:100%;margin-top:10px}
+    #scanPick{display:grid;gap:8px;margin-top:8px}
+    #scanPick button{border:0;border-radius:12px;padding:15px;background:#fff;color:#111;font-size:20px;font-weight:900;letter-spacing:1px;cursor:pointer}
+    #scanPick button.ghost{background:#333;color:#fff;font-size:13px;letter-spacing:0}
     @media(min-width:760px){.wrap{padding-top:28px}.logo{width:190px}.panel{min-height:380px}}
   </style>
 </head>
@@ -154,7 +155,7 @@
   <div class="scanbox">
     <h2>สแกนบาร์โค้ดเลข Lot</h2>
     <div id="nativeWrap" class="hidden"><video id="scanVideo" playsinline muted></video><input id="zoomRange" class="hidden" type="range" aria-label="ซูม"></div>
-    <div id="scanReader"></div>
+    <div id="scanPick" class="hidden"></div>
     <div class="scanmsg" id="scanMsg"></div>
     <div class="scanbtns">
       <label class="pick">📷 ถ่ายรูปบาร์โค้ดแทน<input id="scanFile" type="file" accept="image/*" capture="environment" onchange="scanFromPhoto(this.files[0]);this.value=''"></label>
@@ -364,64 +365,83 @@
   function setStatus(id,message,type){
     const el=document.getElementById(id);el.textContent=message;el.className='status '+type;
   }
-  // ---------- สแกนบาร์โค้ดเลข Lot ----------
-  const SCAN_LIB='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
-  // true = เก็บเฉพาะตัวเลขจากบาร์โค้ด (ตัดตัวอักษรและเครื่องหมายทิ้ง) / false = ใช้ข้อความตามที่บาร์โค้ดเก็บไว้
+  // ---------- สแกนบาร์โค้ดเลข Lot (ตัวอ่าน zxing-wasm) ----------
+  const ZX_LIB='https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/iife/reader/index.js';
+  const ZX_OPTS={tryHarder:true,tryRotate:true,tryInvert:true,tryDownscale:true,maxNumberOfSymbols:4,
+    formats:['Code128','Code39','Code93','Codabar','EAN-13','EAN-8','UPC-A','UPC-E','ITF','QRCode','DataMatrix']};
+  // true = เก็บเฉพาะตัวเลขจากบาร์โค้ด / false = ใช้ข้อความตามที่บาร์โค้ดเก็บไว้
   const LOT_DIGITS_ONLY=false;
-  const NATIVE_FORMATS=['code_128','code_39','code_93','ean_13','ean_8','upc_a','upc_e','itf','codabar','qr_code','data_matrix'];
-  let scanner=null, scanning=false, stream=null, scanTimer=null, nativeDetector=null;
+  // ถ้าเลข Lot มีรูปแบบตายตัว ใส่ไว้เพื่อเลือกอันที่ถูกให้อัตโนมัติเมื่อเจอบาร์โค้ดหลายอัน เช่น /^\d{9}$/ (9 หลัก)
+  const LOT_PATTERN=null;
+  let stream=null, scanTimer=null, zxPromise=null;
   function cleanLot(text){
     let t=String(text||'').trim();
     if(LOT_DIGITS_ONLY){const d=t.replace(/\D/g,'');if(d)t=d;}
     return t.slice(0,80);
   }
-  function loadScanLib(){
-    return new Promise((resolve,reject)=>{
-      if(window.Html5Qrcode)return resolve();
-      const s=document.createElement('script');s.src=SCAN_LIB;s.onload=resolve;
-      s.onerror=()=>reject(new Error('LIB'));document.head.appendChild(s);
+  function loadZX(){
+    if(window.ZXingWASM)return Promise.resolve();
+    if(!zxPromise)zxPromise=new Promise((resolve,reject)=>{
+      const s=document.createElement('script');s.src=ZX_LIB;
+      s.onload=()=>{try{ZXingWASM.prepareZXingModule({fireImmediately:true});}catch(e){}resolve();};
+      s.onerror=()=>{zxPromise=null;reject(new Error('LIB'));};
+      document.head.appendChild(s);
     });
+    return zxPromise;
   }
   function setScanMsg(t){document.getElementById('scanMsg').textContent=t;}
-  async function getNativeDetector(){
-    if(nativeDetector)return nativeDetector;
-    if(!('BarcodeDetector' in window))return null;
-    try{
-      const sup=await BarcodeDetector.getSupportedFormats();
-      const formats=NATIVE_FORMATS.filter(f=>sup.includes(f));
-      if(!formats.length)return null;
-      nativeDetector=new BarcodeDetector({formats});
-      return nativeDetector;
-    }catch(e){return null;}
+  function uniqueTexts(results){
+    const out=[];
+    (results||[]).forEach(r=>{const t=String(r.text||'').trim();if(t&&!out.includes(t))out.push(t);});
+    if(LOT_PATTERN){const m=out.filter(t=>LOT_PATTERN.test(t));if(m.length)return m;}
+    return out;
+  }
+  function resetScanUI(){
+    document.getElementById('nativeWrap').classList.add('hidden');
+    const p=document.getElementById('scanPick');p.classList.add('hidden');p.innerHTML='';
+  }
+  function showChoices(texts){
+    const p=document.getElementById('scanPick');p.innerHTML='';
+    texts.forEach(t=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>onScanned(t);p.appendChild(b);});
+    const again=document.createElement('button');again.type='button';again.className='ghost';again.textContent='↻ สแกนใหม่';again.onclick=()=>openScan();
+    p.appendChild(again);
+    p.classList.remove('hidden');
+    document.getElementById('nativeWrap').classList.add('hidden');
+    setScanMsg('พบบาร์โค้ดหลายอัน แตะเลขที่ต้องการใช้เป็น Lot');
   }
 
   async function openScan(){
+    await stopScanner();
     document.getElementById('scanModal').classList.add('show');
-    document.getElementById('nativeWrap').classList.add('hidden');
-    document.getElementById('scanReader').innerHTML='';
-    // กล้องสดใช้ได้เฉพาะหน้าเว็บ https -> ถ้าไม่ได้ ให้เปิดกล้องถ่ายรูปทันที (ยังอยู่ในจังหวะที่ผู้ใช้กดปุ่ม)
+    resetScanUI();
+    // กล้องสดใช้ได้เฉพาะหน้าเว็บ https -> ถ้าไม่ได้ ให้เปิดกล้องถ่ายรูปทันที
     if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
-      setScanMsg('หน้านี้เปิดกล้องสดไม่ได้ (ต้องเปิดผ่านลิงก์ https) · ให้ถ่ายรูปบาร์โค้ดด้วยกล้องแทน หรือกดปุ่ม "ถ่ายรูปบาร์โค้ดแทน"');
+      setScanMsg('หน้านี้เปิดกล้องสดไม่ได้ (ต้องเปิดผ่านลิงก์ https) · ให้ถ่ายรูปบาร์โค้ดด้วยกล้องแทน');
       document.getElementById('scanFile').click();
       return;
     }
     setScanMsg('กำลังเปิดกล้อง...');
-    try{
-      if(await getNativeDetector()){await startNative();return;}
-    }catch(err){
+    try{await loadZX();}
+    catch(e){setScanMsg('โหลดตัวสแกนไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต · หรือพิมพ์เลข Lot เอง');return;}
+    try{await startLive();}
+    catch(err){
       await stopScanner();
-      if(err&&(err.name==='NotAllowedError'||err.name==='SecurityError')){
-        setScanMsg('ถูกปิดกั้นการใช้กล้อง · เปิดอนุญาตกล้องให้เว็บนี้ในการตั้งค่าเบราว์เซอร์ แล้วลองใหม่ หรือใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน"');return;
-      }
-      if(err&&err.name==='NotFoundError'){setScanMsg('ไม่พบกล้องในเครื่องนี้ · ใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน" หรือพิมพ์เลข Lot เอง');return;}
-      // ข้อผิดพลาดอื่น -> ลองตัวสแกนสำรอง
+      const n=err&&err.name;
+      if(n==='NotAllowedError'||n==='SecurityError') setScanMsg('ถูกปิดกั้นการใช้กล้อง · เปิดอนุญาตกล้องให้เว็บนี้ในการตั้งค่า แล้วลองใหม่ หรือใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน"');
+      else if(n==='NotFoundError') setScanMsg('ไม่พบกล้องในเครื่องนี้ · ใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน" หรือพิมพ์เลข Lot เอง');
+      else setScanMsg('เปิดกล้องไม่ได้'+(n?' ('+n+')':'')+' · ใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน" หรือพิมพ์เลข Lot เอง');
     }
-    await startFallback();
   }
 
-  // โหมดเร็ว: ใช้ตัวอ่านบาร์โค้ดในเบราว์เซอร์ (Chrome/Android) กับภาพความละเอียดสูง
-  async function startNative(){
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+  // พื้นที่ที่อ่านจริง = แถบกรอบเขียวกลางภาพ (กว้าง 90% สูง 20% ของที่เห็นบนจอ) ในพิกัดของวิดีโอ
+  function bandRect(v){
+    const cw=v.clientWidth,ch=v.clientHeight,vw=v.videoWidth,vh=v.videoHeight;
+    const s=Math.max(cw/vw,ch/vh),visW=cw/s,visH=ch/s;
+    const bw=visW*0.9,bh=visH*0.2;
+    return {x:(vw-bw)/2,y:(vh-bh)/2,w:bw,h:bh};
+  }
+  async function startLive(){
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}},audio:false});
     const v=document.getElementById('scanVideo');
     v.srcObject=stream;await v.play();
     document.getElementById('nativeWrap').classList.remove('hidden');
@@ -434,55 +454,41 @@
       zr.classList.remove('hidden');
       zr.oninput=()=>{try{track.applyConstraints({advanced:[{zoom:Number(zr.value)}]});}catch(e){}};
     }else zr.classList.add('hidden');
-    setScanMsg('เล็งบาร์โค้ดให้อยู่ในกรอบ ถือให้นิ่ง ถ้าบาร์โค้ดเล็กให้ถอยห่างเล็กน้อยหรือเลื่อนซูม');
-    const loop=async()=>{
+    setScanMsg('วางบาร์โค้ดที่ต้องการให้อยู่ในกรอบเขียว ให้กว้างเกือบเต็มกรอบ (ห่างประมาณ 10–15 ซม.) แล้วถือนิ่ง');
+    const cv=document.createElement('canvas'),ctx=cv.getContext('2d',{willReadFrequently:true});
+    let busy=false,lastText='',lastCount=0;
+    const tick=async()=>{
       if(!stream)return;
-      try{
-        if(v.readyState>=2){
-          const codes=await nativeDetector.detect(v);
-          if(codes.length){onScanned(codes[0].rawValue);return;}
-        }
-      }catch(e){}
-      scanTimer=setTimeout(loop,120);
+      if(!busy&&v.readyState>=2&&v.videoWidth){
+        busy=true;
+        try{
+          const r=bandRect(v),k=Math.min(1,2200/r.w);
+          cv.width=Math.round(r.w*k);cv.height=Math.round(r.h*k);
+          ctx.drawImage(v,r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
+          const res=await ZXingWASM.readBarcodes(ctx.getImageData(0,0,cv.width,cv.height),ZX_OPTS);
+          if(stream){
+            const texts=uniqueTexts(res);
+            if(texts.length>1){await stopScanner();showChoices(texts);return;}
+            if(texts.length===1){
+              lastCount=(texts[0]===lastText)?lastCount+1:1;lastText=texts[0];
+              if(lastCount>=2){onScanned(texts[0]);return;} // อ่านได้ค่าเดิม 2 ครั้งติดกัน กันอ่านผิด
+            }else{lastText='';lastCount=0;}
+          }
+        }catch(e){}
+        busy=false;
+      }
+      if(stream)scanTimer=setTimeout(tick,50);
     };
-    loop();
-  }
-
-  // โหมดสำรอง: ไลบรารี html5-qrcode (iPhone/Safari และเบราว์เซอร์ที่ไม่มีตัวอ่านในตัว)
-  async function startFallback(){
-    try{await loadScanLib();}
-    catch(e){setScanMsg('โหลดตัวสแกนไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต · หรือใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน" / พิมพ์เลข Lot เอง');return;}
-    try{
-      scanner=new Html5Qrcode('scanReader',fallbackConfig());
-      await scanner.start({facingMode:'environment'},
-        {fps:15,qrbox:(w,hh)=>({width:Math.floor(w*0.9),height:Math.floor(Math.min(hh,w)*0.45)}),
-         videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}},
-        text=>onScanned(text),()=>{});
-      scanning=true;
-      setScanMsg('เล็งบาร์โค้ดให้อยู่ในกรอบ ถือให้นิ่งและไม่ให้แสงสะท้อน');
-    }catch(err){
-      scanner=null;
-      setScanMsg('เปิดกล้องไม่ได้'+(err&&err.name?' ('+err.name+')':'')+' · ใช้ปุ่ม "ถ่ายรูปบาร์โค้ดแทน" หรือพิมพ์เลข Lot เอง');
-    }
-  }
-  function fallbackConfig(){
-    const F=Html5QrcodeSupportedFormats;
-    return {formatsToSupport:[F.CODE_128,F.CODE_39,F.CODE_93,F.EAN_13,F.EAN_8,F.UPC_A,F.ITF,F.CODABAR,F.QR_CODE,F.DATA_MATRIX],
-      experimentalFeatures:{useBarCodeDetectorIfSupported:false},verbose:false};
+    tick();
   }
 
   async function stopScanner(){
     clearTimeout(scanTimer);scanTimer=null;
     if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
     const v=document.getElementById('scanVideo');if(v)v.srcObject=null;
-    if(scanner){
-      try{if(scanning)await scanner.stop();}catch(e){}
-      try{scanner.clear();}catch(e){}
-      scanner=null;scanning=false;
-    }
   }
   async function closeScan(){
-    await stopScanner();
+    await stopScanner();resetScanUI();
     document.getElementById('scanModal').classList.remove('show');
   }
   async function onScanned(text){
@@ -496,60 +502,36 @@
   }
 
   // ---------- อ่านบาร์โค้ดจากรูปถ่าย (ใช้ได้แม้เปิดหน้าเว็บแบบไม่ใช่ https) ----------
-  function drawScaled(src,max,rotate){
-    const w0=src.width,h0=src.height,sc=Math.min(1,max/Math.max(w0,h0));
-    const w=Math.round(w0*sc),hh=Math.round(h0*sc);
-    const c=document.createElement('canvas');
-    if(rotate){c.width=hh;c.height=w;}else{c.width=w;c.height=hh;}
-    const ctx=c.getContext('2d');
-    ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
-    if(rotate){ctx.translate(c.width/2,c.height/2);ctx.rotate(Math.PI/2);ctx.drawImage(src,-w/2,-hh/2,w,hh);}
-    else ctx.drawImage(src,0,0,w,hh);
-    return c;
-  }
   async function decodePhoto(file){
-    let bmp=null;
-    try{bmp=await createImageBitmap(file,{imageOrientation:'from-image'});}catch(e){}
-    if(bmp){
-      const det=await getNativeDetector();
-      if(det){
-        for(const max of [2400,1600,1000]){
-          for(const rot of [false,true]){
-            try{
-              const codes=await det.detect(drawScaled(bmp,max,rot));
-              if(codes.length)return codes[0].rawValue;
-            }catch(e){}
-          }
-        }
-      }
+    await loadZX();
+    let src=null;
+    try{src=await createImageBitmap(file,{imageOrientation:'from-image'});}catch(e){}
+    if(!src)src=await loadImageEl(file);
+    const w0=src.naturalWidth||src.width,h0=src.naturalHeight||src.height;
+    for(const max of [3000,1800]){
+      const k=Math.min(1,max/Math.max(w0,h0));
+      const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);
+      const ctx=c.getContext('2d',{willReadFrequently:true});
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+      ctx.drawImage(src,0,0,c.width,c.height);
+      const res=await ZXingWASM.readBarcodes(ctx.getImageData(0,0,c.width,c.height),ZX_OPTS);
+      const texts=uniqueTexts(res);
+      if(texts.length){if(src.close)src.close();return texts;}
     }
-    // ตัวสำรอง: html5-qrcode ลองทั้งรูปเดิมและรูปที่ย่อ
-    await loadScanLib();
-    const q=new Html5Qrcode('scanReader',fallbackConfig());
-    const tries=[file];
-    if(bmp){
-      for(const max of [1600,1000]){
-        const blob=await new Promise(r=>drawScaled(bmp,max,false).toBlob(r,'image/jpeg',0.92));
-        if(blob)tries.push(new File([blob],'p.jpg',{type:'image/jpeg'}));
-      }
-    }
-    for(const f of tries){
-      try{const t=await q.scanFile(f,false);if(t){try{q.clear();}catch(e){}return t;}}catch(e){}
-    }
-    try{q.clear();}catch(e){}
-    throw new Error('NOT_FOUND');
+    if(src.close)src.close();
+    return [];
   }
   async function scanFromPhoto(file){
     if(!file)return;
     document.getElementById('scanModal').classList.add('show');
-    await stopScanner();
-    document.getElementById('nativeWrap').classList.add('hidden');
+    await stopScanner();resetScanUI();
     setScanMsg('กำลังอ่านบาร์โค้ดจากรูป...');
     try{
-      const text=await decodePhoto(file);
-      await onScanned(text);
+      const texts=await decodePhoto(file);
+      if(!texts.length){setScanMsg('อ่านบาร์โค้ดจากรูปไม่ได้ · ลองถ่ายใหม่ให้บาร์โค้ดใหญ่ ชัด ไม่เบลอ ไม่มีแสงสะท้อน (ห่างประมาณ 10–20 ซม.) หรือพิมพ์เลข Lot เอง');return;}
+      if(texts.length===1)await onScanned(texts[0]);else showChoices(texts);
     }catch(err){
-      setScanMsg('อ่านบาร์โค้ดจากรูปไม่ได้ · ลองถ่ายใหม่ให้บาร์โค้ดอยู่กลางภาพ ใหญ่ ชัด ไม่เบลอ ไม่มีแสงสะท้อน (ถือกล้องห่างประมาณ 15–25 ซม.) หรือพิมพ์เลข Lot เอง');
+      setScanMsg('โหลดตัวสแกนไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต · หรือพิมพ์เลข Lot เอง');
     }
   }
 
