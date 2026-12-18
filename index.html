@@ -30,6 +30,20 @@
     .preview button{position:absolute;right:5px;top:5px;border:0;border-radius:50%;width:25px;height:25px;background:#111;color:#fff;cursor:pointer}
     .primary{width:100%;border:0;border-radius:12px;padding:15px;background:linear-gradient(135deg,var(--red),var(--red2));color:#fff;font-size:15px;font-weight:900;cursor:pointer}
     .primary:disabled{opacity:.55;cursor:wait}.status{display:none;margin-top:14px;padding:12px 14px;border-radius:10px;font-size:13px;line-height:1.5}.status.ok{display:block;background:#eaf7ef;color:#146b3e}.status.err{display:block;background:#fff0f0;color:#a40016}
+    .panel.wide{max-width:1280px}
+    .logbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;font-size:13px;color:var(--muted)}
+    .live{color:#16834b;font-weight:900}.live.off{color:#c0392b}
+    .logwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+    .logtable{border-collapse:collapse;width:100%;min-width:760px;font-size:13px}
+    .logtable th{background:#f4f5f7;text-align:left;padding:10px 12px;white-space:nowrap;border-bottom:1px solid var(--line)}
+    .logtable td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+    .logtable tr:last-child td{border-bottom:0}
+    .logtable td.lotcell{font-weight:900}
+    .logtable td.nw{white-space:nowrap}
+    .imgrow{display:flex;gap:6px;align-items:center}
+    .logimg{width:84px;height:84px;object-fit:cover;border-radius:8px;background:#eceef1;cursor:zoom-in;flex:0 0 auto}
+    .logmore{display:block;margin:14px auto 0;padding:11px 18px}
+    .modal .modal-del{right:auto;top:auto;left:50%;bottom:22px;transform:translateX(-50%);width:auto;height:auto;border-radius:12px;padding:12px 20px;font-size:15px;font-weight:800;line-height:1.2;background:#c40016;color:#fff;border:0;cursor:pointer}
     .searchrow{display:flex;gap:8px}.searchrow input{flex:1;min-width:0}
     .refresh-btn{flex:0 0 auto;border:0;border-radius:11px;padding:0 16px;background:#222;color:#fff;font-size:14px;font-weight:800;cursor:pointer}
     .refresh-btn:disabled{opacity:.55;cursor:wait}
@@ -135,18 +149,25 @@
       <div class="jobs" id="jobs"></div>
     </section>
 
-    <section class="panel hidden" id="searchPanel">
+    <section class="panel wide hidden" id="searchPanel">
       <h1>Search Work Document</h1>
-      <p class="hint">พิมพ์เลข Lot เพื่อค้นหารูปภาพ โดยผลลัพธ์จะแสดงในหน้านี้ทันที</p>
+      <p class="hint">ข้อมูลที่อัปโหลดทั้งหมดแสดงที่นี่แบบเรียลไทม์ (อัปเดตอัตโนมัติทุก 15 วินาที) · พิมพ์เลข Lot เพื่อค้นหา · 1 แถว = การอัปโหลด 1 ครั้ง · แตะรูปเพื่อขยาย</p>
       <div class="field">
         <label for="searchInput">Lot Number</label>
         <div class="searchrow">
           <input id="searchInput" type="search" placeholder="พิมพ์เลข Lot ที่ต้องการค้นหา..." autocomplete="off" oninput="scheduleSearch()">
           <button class="refresh-btn" id="refreshSearchBtn" type="button" onclick="refreshSearch()">↻ Refresh</button>
         </div>
-        <div class="searchnote" id="searchNote">เริ่มค้นหาเมื่อพิมพ์อย่างน้อย 2 ตัวอักษร</div>
+        <div class="searchnote" id="searchNote">แสดงข้อมูลล่าสุดทั้งหมด · พิมพ์เลข Lot อย่างน้อย 2 ตัวอักษรเพื่อค้นหา</div>
       </div>
-      <div class="results" id="results"><div class="empty">กรอกเลข Lot เพื่อค้นหารูปภาพ</div></div>
+      <div class="logbar"><span class="live" id="logLive">● LIVE</span><span id="logStamp"></span></div>
+      <div class="logwrap">
+        <table class="logtable">
+          <thead><tr><th>วันที่</th><th>Lot Number</th><th>Size</th><th>รูปภาพ</th></tr></thead>
+          <tbody id="logBody"><tr><td colspan="4"><div class="empty">กำลังโหลด...</div></td></tr></tbody>
+        </table>
+      </div>
+      <button class="refresh-btn logmore hidden" id="logMore" type="button" onclick="logMore()">โหลดเพิ่ม</button>
     </section>
   </main>
   <div class="footer">ROYAL OHM CMK · INTERNAL WORK DOCUMENT SYSTEM</div>
@@ -163,7 +184,7 @@
     </div>
   </div>
 </div>
-<div class="modal" id="imageModal" onclick="closeModal()"><button aria-label="ปิด">×</button><img id="modalImage" alt="ขยายรูปภาพ"></div>
+<div class="modal" id="imageModal" onclick="closeModal()"><button aria-label="ปิด">×</button><img id="modalImage" alt="ขยายรูปภาพ"><button type="button" class="modal-del hidden" id="modalDelete" onclick="event.stopPropagation();deleteFromModal()">🗑 ลบรูปนี้</button></div>
 
 <script>
   // ตั้งค่า API ของระบบ CMK (ใส่ URL /exec หลัง Deploy)
@@ -172,18 +193,6 @@
 
   function apiReady(){
     return API_URL.startsWith('https://script.google.com/macros/s/') && API_URL.endsWith('/exec');
-  }
-  function jsonpSearch(query){
-    return new Promise((resolve,reject)=>{
-      const cb='cmkCallback_'+Date.now()+'_'+Math.floor(Math.random()*100000);
-      const script=document.createElement('script');
-      const timer=setTimeout(()=>{cleanup();reject(new Error('หมดเวลารอการค้นหา'));},30000);
-      function cleanup(){clearTimeout(timer);delete window[cb];script.remove();}
-      window[cb]=(data)=>{cleanup();resolve(data);};
-      script.onerror=()=>{cleanup();reject(new Error('เชื่อมต่อฐานข้อมูลไม่ได้'));};
-      script.src=API_URL+'?action=search&key='+encodeURIComponent(API_KEY)+'&q='+encodeURIComponent(query)+'&callback='+cb;
-      document.body.appendChild(script);
-    });
   }
   function jsonpDelete(fileId){
     return new Promise((resolve,reject)=>{
@@ -196,18 +205,6 @@
       script.src=API_URL+'?action=delete&key='+encodeURIComponent(API_KEY)+'&fileId='+encodeURIComponent(fileId)+'&callback='+cb;
       document.body.appendChild(script);
     });
-  }
-  async function deleteSearchImage(item, button){
-    if(!item || !item.fileId)return alert('ไม่พบรหัสไฟล์รูปภาพ กรุณา Deploy Code.gs เวอร์ชันใหม่ก่อน');
-    if(!confirm('ยืนยันลบรูปภาพนี้ใช่หรือไม่?\nการลบจะนำไฟล์ออกจาก Google Drive และลบรายการในฐานข้อมูล'))return;
-    button.disabled=true;button.textContent='กำลังลบ...';
-    try{
-      const result=await jsonpDelete(item.fileId);
-      if(result.error)throw new Error(result.error==='unauthorized'?'รหัสเชื่อมต่อไม่ถูกต้อง':(result.message||'ลบรูปภาพไม่สำเร็จ'));
-      if(!result.ok)throw new Error(result.message||'ลบรูปภาพไม่สำเร็จ');
-      const q=document.getElementById('searchInput').value.trim();
-      await runSearch(q);
-    }catch(err){alert(err.message||'ลบรูปภาพไม่สำเร็จ');button.disabled=false;button.textContent='ลบรูปภาพ';}
   }
   function jsonpVerify(query){
     return new Promise((resolve,reject)=>{
@@ -274,12 +271,13 @@
   let latestSearch = 0;
 
   function showTab(which){
+    currentTab=which;
     const upload = which === 'upload';
     document.getElementById('uploadPanel').classList.toggle('hidden',!upload);
     document.getElementById('searchPanel').classList.toggle('hidden',upload);
     document.getElementById('tabUpload').classList.toggle('active',upload);
     document.getElementById('tabSearch').classList.toggle('active',!upload);
-    if(!upload) document.getElementById('searchInput').focus();
+    if(!upload) loadDatalog();
   }
   function updateClock(){
     document.getElementById('uploadTime').value = new Date().toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'medium'});
@@ -645,7 +643,7 @@
     },150);
     try{
       job.result=job.parallel?await apiUploadParallel(job):await apiUpload(job.payload);
-      job.state='done';job.progress=100;job.payload=null;job.created=null; // คืนหน่วยความจำรูป
+      job.state='done';job.progress=100;job.payload=null;job.created=null;refreshDatalogSoon(); // คืนหน่วยความจำรูป
     }catch(err){
       job.state='error';job.error=(err&&err.message)||'อัปโหลดไม่สำเร็จ';
     }finally{
@@ -685,66 +683,135 @@
       setPrep(1,1);btn.disabled=false;btn.textContent='UPLOAD DATA';
     }
   }
+  // ---------- Search Lot = Datalog เรียลไทม์ + ค้นหา ----------
+  let currentTab='upload';
+  function jsonpCall(action,params,timeoutMs){
+    return new Promise((resolve,reject)=>{
+      const cb='cmkCall_'+Date.now()+'_'+Math.floor(Math.random()*1000000);
+      const script=document.createElement('script');
+      const timer=setTimeout(()=>{cleanup();reject(new Error('หมดเวลา'));},timeoutMs||30000);
+      function cleanup(){clearTimeout(timer);delete window[cb];script.remove();}
+      window[cb]=d=>{cleanup();resolve(d);};
+      script.onerror=()=>{cleanup();reject(new Error('เชื่อมต่อฐานข้อมูลไม่ได้'));};
+      let extra='';for(const k in params)extra+='&'+k+'='+encodeURIComponent(params[k]);
+      script.src=API_URL+'?action='+action+'&key='+encodeURIComponent(API_KEY)+extra+'&callback='+cb;
+      document.body.appendChild(script);
+    });
+  }
+  const thumbQueue=[];let thumbActive=0;
+  const thumbCache=new Map();
+  function applyThumb(t,u){t.img.src=u;t.item.thumbUrl=u;}
+  function pumpThumbs(){
+    while(thumbActive<3&&thumbQueue.length){
+      const batch=[];
+      while(batch.length<6&&thumbQueue.length){
+        const t=thumbQueue.shift();
+        if(!t.img.isConnected)continue;
+        const c=thumbCache.get(t.item.fileId);
+        if(c){applyThumb(t,c);continue;}
+        batch.push(t);
+      }
+      if(!batch.length)break;
+      thumbActive++;
+      const ids=Array.from(new Set(batch.map(t=>t.item.fileId)));
+      jsonpCall('thumbs',{ids:ids.join(',')},90000).then(d=>{
+        const map=(d&&d.thumbs)||{};
+        batch.forEach(t=>{const u=map[t.item.fileId];if(u){thumbCache.set(t.item.fileId,u);applyThumb(t,u);}else t.img.alt='โหลดรูปไม่สำเร็จ';});
+      }).catch(()=>{batch.forEach(t=>{t.img.alt='โหลดรูปไม่สำเร็จ';});}).finally(()=>{thumbActive--;pumpThumbs();});
+    }
+  }
+  let modalItem=null;
+  function openModal(src){document.getElementById('modalImage').src=src;document.getElementById('imageModal').classList.add('show')}
+  function closeModal(){document.getElementById('imageModal').classList.remove('show');document.getElementById('modalDelete').classList.add('hidden');modalItem=null}
+  async function openFull(item){
+    modalItem=item;document.getElementById('modalDelete').classList.remove('hidden');
+    if(item.fullUrl){openModal(item.fullUrl);return;}
+    openModal(item.thumbUrl||'');
+    try{
+      const d=await jsonpCall('image',{fileId:item.fileId},90000);
+      if(d&&d.dataUrl){item.fullUrl=d.dataUrl;if(modalItem===item&&document.getElementById('imageModal').classList.contains('show'))document.getElementById('modalImage').src=d.dataUrl;}
+    }catch(e){}
+  }
+
+  let logStamp='',logLimit=20,logBusy=false,logPending=false,logQuery='';
+  const itemCache=new Map();
+  const lazyIO=('IntersectionObserver' in window)?new IntersectionObserver(entries=>{
+    entries.forEach(en=>{if(en.isIntersecting){lazyIO.unobserve(en.target);thumbQueue.push({item:en.target._item,img:en.target});pumpThumbs();}});
+  },{rootMargin:'300px'}):null;
+  function addThumb(box,fileId){
+    let item=itemCache.get(fileId);if(!item){item={fileId:fileId};itemCache.set(fileId,item);}
+    const img=document.createElement('img');img.className='logimg';img.alt='';img.onclick=()=>openFull(item);
+    const c=thumbCache.get(fileId);
+    box.appendChild(img);
+    if(c){img.src=c;item.thumbUrl=c;}
+    else if(lazyIO){img._item=item;lazyIO.observe(img);}
+    else thumbQueue.push({item:item,img:img});
+  }
+  function renderLog(d){
+    const body=document.getElementById('logBody');body.innerHTML='';
+    const note=document.getElementById('searchNote');
+    if(!d.groups.length){
+      body.innerHTML='<tr><td colspan="4"><div class="empty">'+(logQuery?'ไม่พบข้อมูล Lot ที่ค้นหา':'ยังไม่มีข้อมูล')+'</div></td></tr>';
+    }
+    note.textContent=logQuery?('ผลค้นหา Lot "'+logQuery+'" · พบ '+d.groups.length+(d.hasMore?'+':'')+' รายการ'):'แสดงข้อมูลล่าสุดทั้งหมด · พิมพ์เลข Lot อย่างน้อย 2 ตัวอักษรเพื่อค้นหา';
+    d.groups.forEach(g=>{
+      const tr=document.createElement('tr');
+      [g.ts,g.lot,g.size].forEach((v,i)=>{
+        const td=document.createElement('td');td.textContent=(v===''||v==null)?'-':v;
+        td.className=i===1?'lotcell':'nw';tr.appendChild(td);
+      });
+      body.appendChild(tr); // ต้องอยู่ใน DOM ก่อนเริ่มโหลดรูป
+      const td=document.createElement('td');const box=document.createElement('div');box.className='imgrow';
+      td.appendChild(box);tr.appendChild(td);
+      g.files.forEach(id=>addThumb(box,id));
+    });
+    document.getElementById('logMore').classList.toggle('hidden',!d.hasMore);
+    pumpThumbs();
+  }
+  async function loadDatalog(){
+    if(!apiReady())return;
+    if(logBusy){logPending=true;return;}
+    logBusy=true;
+    const qNow=logQuery;
+    const live=document.getElementById('logLive'),st=document.getElementById('logStamp');
+    try{
+      const d=await jsonpCall('datalog',{limit:logLimit,stamp:logStamp,q:qNow},45000);
+      if(qNow===logQuery){ // ถ้าพิมพ์ค้นหาใหม่ระหว่างรอ ให้ทิ้งผลนี้
+        if(!d||d.error)throw new Error(d&&d.error==='unauthorized'?'รหัสเชื่อมต่อไม่ถูกต้อง':'datalog');
+        live.className='live';
+        st.textContent='อัปเดตล่าสุด '+new Date().toLocaleTimeString('th-TH');
+        if(!d.same){logStamp=d.stamp;renderLog(d);}
+      }
+    }catch(e){live.className='live off';st.textContent=(e&&e.message==='รหัสเชื่อมต่อไม่ถูกต้อง')?e.message+' (ตรวจ API_KEY)':'เชื่อมต่อไม่ได้ กำลังลองใหม่...';}
+    finally{logBusy=false;if(logPending){logPending=false;loadDatalog();}}
+  }
+  function setQuery(q){logQuery=q.length>=2?q:'';logLimit=20;logStamp='';loadDatalog();}
   function scheduleSearch(){
     clearTimeout(searchTimer);
     const q=document.getElementById('searchInput').value.trim();
-    const results=document.getElementById('results'),note=document.getElementById('searchNote');
-    if(q.length<2){results.innerHTML='<div class="empty">กรอกเลข Lot อย่างน้อย 2 ตัวอักษร</div>';note.textContent='เริ่มค้นหาเมื่อพิมพ์อย่างน้อย 2 ตัวอักษร';return;}
-    note.textContent='กำลังค้นหา...';
-    searchTimer=setTimeout(()=>runSearch(q),350);
+    searchTimer=setTimeout(()=>{const nq=q.length>=2?q:'';if(nq!==logQuery)setQuery(q);},350);
   }
-  function refreshSearch(){
-    clearTimeout(searchTimer);
-    const q=document.getElementById('searchInput').value.trim();
-    if(q.length<2){
-      document.getElementById('results').innerHTML='<div class="empty">กรอกเลข Lot อย่างน้อย 2 ตัวอักษร</div>';
-      document.getElementById('searchNote').textContent='กรอกเลข Lot อย่างน้อย 2 ตัวอักษรเพื่อ Refresh';
-      return;
-    }
-    const btn=document.getElementById('refreshSearchBtn');
-    btn.disabled=true;
-    btn.textContent='กำลังโหลด...';
-    document.getElementById('searchNote').textContent='กำลัง Refresh ผลการค้นหา...';
-    runSearch(q).finally(()=>{
-      btn.disabled=false;
-      btn.textContent='↻ Refresh';
-    });
-  }
-  async function runSearch(q){
-    const request=++latestSearch;
-    if(!apiReady()){
-      document.getElementById('searchNote').textContent='ผู้ดูแลระบบยังไม่ได้ตั้งค่า URL ฐานข้อมูลในไฟล์ HTML';
-      return;
-    }
+  function refreshSearch(){clearTimeout(searchTimer);setQuery(document.getElementById('searchInput').value.trim());}
+  function logMore(){logLimit=Math.min(300,logLimit+20);logStamp='';loadDatalog();}
+  function refreshDatalogSoon(){if(currentTab==='search')setTimeout(loadDatalog,1500);}
+  setInterval(()=>{if(currentTab==='search'&&document.visibilityState==='visible')loadDatalog();},15000);
+  document.addEventListener('visibilitychange',()=>{if(currentTab==='search'&&document.visibilityState==='visible')loadDatalog();});
+
+  async function deleteFromModal(){
+    const item=modalItem;
+    if(!item||!item.fileId)return;
+    if(!confirm('ยืนยันลบรูปภาพนี้ใช่หรือไม่?\nการลบจะนำไฟล์ออกจาก Google Drive และลบรายการในฐานข้อมูล'))return;
+    const btn=document.getElementById('modalDelete');btn.disabled=true;btn.textContent='กำลังลบ...';
     try{
-      const data=await jsonpSearch(q);
-      if(request!==latestSearch || document.getElementById('searchInput').value.trim()!==q)return;
-      if(data.error) throw new Error(data.error==='unauthorized'?'รหัสเชื่อมต่อไม่ถูกต้อง':'ค้นหาไม่สำเร็จ');
-      renderResults(data);
-    }catch(err){
-      if(request!==latestSearch)return;
-      document.getElementById('searchNote').textContent=err.message||'ค้นหาไม่สำเร็จ';
-    }
+      const result=await jsonpDelete(item.fileId);
+      if(result.error)throw new Error(result.error==='unauthorized'?'รหัสเชื่อมต่อไม่ถูกต้อง':(result.message||'ลบรูปภาพไม่สำเร็จ'));
+      if(!result.ok)throw new Error(result.message||'ลบรูปภาพไม่สำเร็จ');
+      thumbCache.delete(item.fileId);itemCache.delete(item.fileId);
+      closeModal();logStamp='';loadDatalog();
+    }catch(err){alert(err.message||'ลบรูปภาพไม่สำเร็จ');}
+    finally{btn.disabled=false;btn.textContent='🗑 ลบรูปนี้';}
   }
-  function renderResults(data){
-    const results=document.getElementById('results'),note=document.getElementById('searchNote');
-    results.innerHTML='';
-    if(!data.items.length){results.innerHTML='<div class="empty">ไม่พบข้อมูล Lot ที่ค้นหา</div>';note.textContent='ไม่พบผลลัพธ์';return;}
-    note.textContent='พบรูปภาพ '+data.items.length+' รูป'+(data.truncated?' (แสดงสูงสุด 30 รูป)':'');
-    data.items.forEach(item=>{
-      const card=document.createElement('article');card.className='result';
-      const img=document.createElement('img');img.src=item.dataUrl;img.alt=item.filename;img.onclick=()=>openModal(item.dataUrl);
-      const meta=document.createElement('div');meta.className='meta';
-      const lot=document.createElement('div');lot.className='lot';lot.textContent='Lot: '+item.lot;
-      const size=document.createElement('small');size.textContent='Size: '+item.size;
-      const time=document.createElement('small');time.textContent='Upload: '+item.timestamp;
-      const name=document.createElement('small');name.textContent=item.filename;
-      const del=document.createElement('button');del.type='button';del.className='delete-btn';del.textContent='ลบรูปภาพ';del.onclick=()=>deleteSearchImage(item,del);
-      meta.append(lot,size,time,name,del);card.append(img,meta);results.appendChild(card);
-    });
-  }
-  function openModal(src){document.getElementById('modalImage').src=src;document.getElementById('imageModal').classList.add('show')}
-  function closeModal(){document.getElementById('imageModal').classList.remove('show')}
+
 </script>
 </body>
 </html>
