@@ -13,7 +13,7 @@
     header{text-align:center;margin:0 auto 20px}
     .logo{width:min(210px,48vw);height:auto;display:block;margin:0 auto 10px;border-radius:18px}
     .brand{font-size:22px;font-weight:900;letter-spacing:1.2px}.subtitle{font-size:12px;letter-spacing:2px;color:var(--muted);margin-top:4px}
-    .tabs{display:flex;gap:8px;background:#e9eaed;padding:5px;border-radius:14px;max-width:480px;margin:22px auto}
+    .tabs{display:flex;gap:8px;background:#e9eaed;padding:5px;border-radius:14px;max-width:640px;margin:22px auto}
     .tab{flex:1;border:0;border-radius:10px;padding:13px 10px;background:transparent;font-weight:800;font-size:14px;color:#5e626a;cursor:pointer}
     .tab.active{background:#fff;color:var(--red);box-shadow:0 2px 8px rgba(0,0,0,.08)}
     .panel{max-width:760px;margin:auto;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,4vw,30px);box-shadow:var(--shadow)}
@@ -86,6 +86,26 @@
     #scanPick{display:grid;gap:8px;margin-top:8px}
     #scanPick button{border:0;border-radius:12px;padding:15px;background:#fff;color:#111;font-size:20px;font-weight:900;letter-spacing:1px;cursor:pointer}
     #scanPick button.ghost{background:#333;color:#fff;font-size:13px;letter-spacing:0}
+    /* ---- แท็บตรวจรายวัน ---- */
+    .statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:18px 0 12px}
+    .stat{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fff}
+    .stat b{display:block;font-size:28px;line-height:1.1;font-weight:900}
+    .stat span{font-size:12px;color:var(--muted);font-weight:700}
+    .stat.bad{border-color:#f0aab1;background:#fff0f1}.stat.bad b{color:#c40016}
+    .stat.good{border-color:#b9e0c9;background:#f1faf5}.stat.good b{color:var(--green)}
+    .bar.ok{margin:0 0 6px}.bar.ok>i{background:linear-gradient(90deg,#16834b,#3cc07a)}
+    .chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+    .chip{border:1px solid #d9dce1;background:#fff;border-radius:99px;padding:9px 15px;font-size:13px;font-weight:800;cursor:pointer;color:#444}
+    .chip.active{background:#222;border-color:#222;color:#fff}
+    .chip.red.active{background:#c40016;border-color:#c40016}
+    .chk-miss td{background:#ffe4e7;color:#a40016}
+    .chk-miss td:first-child{box-shadow:inset 5px 0 0 #d20a1e}
+    .chk-miss td.lotcell{font-size:14px}
+    .badge{display:inline-block;border-radius:99px;padding:4px 11px;font-size:12px;font-weight:900;white-space:nowrap}
+    .badge.bad{background:#d20a1e;color:#fff}.badge.good{background:#e3f5eb;color:#146b3e}
+    .chk-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+    .chk-tools input{flex:1;min-width:160px}
+    @media(max-width:520px){.tab{font-size:12px;padding:12px 4px}}
     @media(min-width:760px){.wrap{padding-top:28px}.logo{width:190px}.panel{min-height:380px}}
   </style>
 </head>
@@ -100,6 +120,7 @@
   <nav class="tabs" aria-label="เมนูหลัก">
     <button class="tab active" id="tabUpload" onclick="showTab('upload')">＋ Upload รูปภาพ</button>
     <button class="tab" id="tabSearch" onclick="showTab('search')">⌕ Search Lot</button>
+    <button class="tab" id="tabCheck" onclick="showTab('check')">✓ ตรวจรายวัน</button>
   </nav>
 
   <main>
@@ -168,6 +189,47 @@
         </table>
       </div>
       <button class="refresh-btn logmore hidden" id="logMore" type="button" onclick="logMore()">โหลดเพิ่ม</button>
+    </section>
+
+    <section class="panel wide hidden" id="checkPanel">
+      <h1>ตรวจสอบรายวัน</h1>
+      <p class="hint">อัปโหลดไฟล์รายงาน Excel (คอลัมน์ PSN = เลข Lot ที่ตรวจเสร็จ) ระบบจะเทียบกับ Lot ที่ถ่ายรูปใบกระบวนงานแล้ว · Lot ที่ยังไม่ได้ถ่ายจะแสดงเป็นสีแดง</p>
+      <div class="uploadbox">
+        <div class="uploadicon">▤</div>
+        <strong id="chkFileName">เลือกไฟล์รายงาน Excel</strong>
+        <small>รองรับ .xls .xlsx .csv · ไฟล์ถูกอ่านในเครื่องของคุณ ไม่ได้ส่งขึ้นระบบ</small>
+        <label class="pick">＋ เลือกไฟล์ Excel
+          <input id="chkFile" type="file" accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onchange="handleReport(this.files[0]);this.value=''">
+        </label>
+      </div>
+      <div class="status" id="chkStatus"></div>
+      <div id="chkResult" class="hidden">
+        <div class="statgrid">
+          <div class="stat"><b id="stTotal">0</b><span>Lot ในรายงาน</span></div>
+          <div class="stat good"><b id="stDone">0</b><span>ถ่ายรูปแล้ว</span></div>
+          <div class="stat bad"><b id="stMiss">0</b><span>ยังไม่ได้ถ่าย</span></div>
+          <div class="stat"><b id="stPct">0%</b><span>ความครบถ้วน</span></div>
+        </div>
+        <div class="bar ok"><i id="stBar"></i></div>
+        <div class="searchnote" id="chkRange"></div>
+        <div class="chips">
+          <button type="button" class="chip active" id="chipAll" onclick="setCheckFilter('all')">ทั้งหมด</button>
+          <button type="button" class="chip red" id="chipMiss" onclick="setCheckFilter('miss')">✗ ยังไม่ได้ถ่าย</button>
+          <button type="button" class="chip" id="chipDone" onclick="setCheckFilter('done')">✓ ถ่ายแล้ว</button>
+        </div>
+        <div class="chk-tools">
+          <input id="chkSearch" type="search" placeholder="ค้นหาเลข Lot ในรายงาน..." autocomplete="off" oninput="setCheckQuery(this.value)">
+          <button class="refresh-btn" id="chkRefresh" type="button" style="padding:14px 16px" onclick="runCheck()">↻ ตรวจสอบใหม่</button>
+          <button class="refresh-btn" id="chkCopy" type="button" style="padding:14px 16px" onclick="copyMissing()">คัดลอก Lot ที่ยังไม่ถ่าย</button>
+        </div>
+        <div class="logbar"><span class="live" id="chkLive">● LIVE</span><span id="chkStamp"></span></div>
+        <div class="logwrap">
+          <table class="logtable">
+            <thead><tr><th>#</th><th>สถานะ</th><th>Lot Number (PSN)</th><th>Size</th><th>ตรวจเสร็จเมื่อ</th><th>จำนวนรูป</th><th>อัปโหลดล่าสุด</th></tr></thead>
+            <tbody id="chkBody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
   <div class="footer">ROYAL OHM CMK · INTERNAL WORK DOCUMENT SYSTEM</div>
@@ -272,12 +334,12 @@
 
   function showTab(which){
     currentTab=which;
-    const upload = which === 'upload';
-    document.getElementById('uploadPanel').classList.toggle('hidden',!upload);
-    document.getElementById('searchPanel').classList.toggle('hidden',upload);
-    document.getElementById('tabUpload').classList.toggle('active',upload);
-    document.getElementById('tabSearch').classList.toggle('active',!upload);
-    if(!upload) loadDatalog();
+    ['upload','search','check'].forEach(t=>{
+      document.getElementById(t+'Panel').classList.toggle('hidden',t!==which);
+      document.getElementById('tab'+t.charAt(0).toUpperCase()+t.slice(1)).classList.toggle('active',t===which);
+    });
+    if(which==='search') loadDatalog();
+    if(which==='check'&&checkRows.length&&Date.now()-checkLast>20000) runCheck();
   }
   function updateClock(){
     document.getElementById('uploadTime').value = new Date().toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'medium'});
@@ -793,9 +855,180 @@
   }
   function refreshSearch(){clearTimeout(searchTimer);setQuery(document.getElementById('searchInput').value.trim());}
   function logMore(){logLimit=Math.min(300,logLimit+20);logStamp='';loadDatalog();}
-  function refreshDatalogSoon(){if(currentTab==='search')setTimeout(loadDatalog,1500);}
+  function refreshDatalogSoon(){if(currentTab==='search')setTimeout(loadDatalog,1500);if(currentTab==='check'&&checkRows.length)setTimeout(runCheck,2500);}
   setInterval(()=>{if(currentTab==='search'&&document.visibilityState==='visible')loadDatalog();},15000);
   document.addEventListener('visibilitychange',()=>{if(currentTab==='search'&&document.visibilityState==='visible')loadDatalog();});
+
+  // ---------- ตรวจรายวัน: เทียบรายงาน Excel (คอลัมน์ PSN) กับ Lot ที่ถ่ายรูปแล้ว ----------
+  const XLSX_LIB='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+  let xlsxPromise=null, checkRows=[], checkMeta={}, checkFilter='all', checkQuery='', checkBusy=false, checkLast=0, uploadedMap=null;
+  function loadXLSX(){
+    if(window.XLSX)return Promise.resolve();
+    if(!xlsxPromise)xlsxPromise=new Promise((resolve,reject)=>{
+      const s=document.createElement('script');s.src=XLSX_LIB;
+      s.onload=()=>resolve();
+      s.onerror=()=>{xlsxPromise=null;reject(new Error('โหลดตัวอ่านไฟล์ Excel ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต หรือบันทึกไฟล์เป็น .csv แล้วลองใหม่'));};
+      document.head.appendChild(s);
+    });
+    return xlsxPromise;
+  }
+  function lotKey(v){return String(v==null?'':v).trim().toLowerCase().replace(/\.0+$/,'');}
+  function fmtDT(v){
+    let y,mo,d,h,mi;
+    if(v instanceof Date&&!isNaN(v)){y=v.getFullYear();mo=v.getMonth()+1;d=v.getDate();h=v.getHours();mi=v.getMinutes();}
+    else{
+      const m=String(v==null?'':v).match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+      if(!m)return {txt:String(v==null?'':v).trim(),key:0};
+      y=+m[1];mo=+m[2];d=+m[3];h=+(m[4]||0);mi=+(m[5]||0);
+    }
+    const p=n=>String(n).padStart(2,'0');
+    return {txt:p(d)+'/'+p(mo)+'/'+y+' '+p(h)+':'+p(mi),key:((((y*100+mo)*100+d)*100+h)*100+mi)};
+  }
+  function parseCSV(text){
+    text=text.replace(/^\uFEFF/,'');
+    const first=text.split(/\r?\n/,1)[0]||'';
+    const delim=(first.split('\t').length>first.split(',').length)?'\t':',';
+    const rows=[];let row=[],cell='',q=false;
+    for(let i=0;i<text.length;i++){
+      const c=text[i];
+      if(q){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++;}else q=false;}else cell+=c;}
+      else if(c==='"')q=true;
+      else if(c===delim){row.push(cell);cell='';}
+      else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);cell='';rows.push(row);row=[];}
+      else cell+=c;
+    }
+    if(cell!==''||row.length){row.push(cell);rows.push(row);}
+    return rows;
+  }
+  function sheetRows(wb){
+    const ws=wb.Sheets[wb.SheetNames[0]];
+    return XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+  }
+  // รองรับทั้ง .xls/.xlsx จริง, ไฟล์ CSV ที่ตั้งนามสกุล .xls (เหมือนไฟล์ตัวอย่าง) และ .xls แบบ HTML
+  async function readReportRows(file){
+    const buf=await file.arrayBuffer(), u=new Uint8Array(buf);
+    const isOLE=u[0]===0xD0&&u[1]===0xCF&&u[2]===0x11&&u[3]===0xE0, isZIP=u[0]===0x50&&u[1]===0x4B;
+    if(!isOLE&&!isZIP){
+      const text=new TextDecoder('utf-8').decode(buf);
+      if(!/^\s*</.test(text.replace(/^\uFEFF/,'')))return parseCSV(text);
+      await loadXLSX();return sheetRows(XLSX.read(text,{type:'string',cellDates:true}));
+    }
+    await loadXLSX();
+    return sheetRows(XLSX.read(buf,{type:'array',cellDates:true}));
+  }
+  function extractReport(rows){
+    if(!rows.length)throw new Error('ไฟล์ว่างเปล่า');
+    const head=rows[0].map(h=>String(h==null?'':h).trim().toLowerCase());
+    let iP=head.indexOf('psn');if(iP<0)iP=11; // ไม่เจอหัวคอลัมน์ PSN -> ใช้คอลัมน์ L
+    const iS=head.indexOf('protype'),iE=head.indexOf('end');
+    const seen=new Map();let dups=0,minK=0,maxK=0;
+    for(let r=1;r<rows.length;r++){
+      const row=rows[r],key=lotKey(row[iP]);
+      if(!key)continue;
+      if(seen.has(key)){dups++;continue;}
+      const e=iE>=0?fmtDT(row[iE]):{txt:'',key:0};
+      if(e.key){minK=minK?Math.min(minK,e.key):e.key;maxK=Math.max(maxK,e.key);}
+      seen.set(key,{key:key,lot:String(row[iP]).trim(),size:iS>=0?String(row[iS]==null?'':row[iS]).trim():'',end:e.txt});
+    }
+    if(!seen.size)throw new Error('ไม่พบเลข Lot ในคอลัมน์ PSN (ช่อง L) ของไฟล์นี้');
+    const fmtK=k=>{const s=String(k);return s.slice(6,8)+'/'+s.slice(4,6)+'/'+s.slice(0,4)+' '+s.slice(8,10)+':'+s.slice(10,12);};
+    return {rows:Array.from(seen.values()),dups:dups,range:minK?(fmtK(minK)+' – '+fmtK(maxK)):''};
+  }
+  async function handleReport(file){
+    if(!file)return;
+    setStatus('chkStatus','กำลังอ่านไฟล์ '+file.name+' ...','ok');
+    try{
+      const rep=extractReport(await readReportRows(file));
+      checkRows=rep.rows;checkMeta=rep;checkFilter='all';checkQuery='';uploadedMap=null;
+      document.getElementById('chkSearch').value='';
+      document.getElementById('chkFileName').textContent=file.name;
+      await runCheck();
+    }catch(err){
+      setStatus('chkStatus',(err&&err.message)||'อ่านไฟล์ไม่สำเร็จ','err');
+    }
+  }
+  async function runCheck(){
+    if(!checkRows.length||checkBusy)return;
+    if(!apiReady()){setStatus('chkStatus','ผู้ดูแลระบบยังไม่ได้ใส่ URL Web App ในไฟล์ index.html','err');return;}
+    checkBusy=true;
+    const rb=document.getElementById('chkRefresh');rb.disabled=true;
+    const live=document.getElementById('chkLive'),st=document.getElementById('chkStamp');
+    if(!uploadedMap)setStatus('chkStatus','อ่านไฟล์แล้ว '+checkRows.length+' Lot · กำลังเทียบกับฐานข้อมูลรูปภาพ...','ok');
+    try{
+      const d=await jsonpCall('lots',{},45000);
+      if(!d||d.error)throw new Error(d&&d.error==='unauthorized'?'รหัสเชื่อมต่อไม่ถูกต้อง (ตรวจ API_KEY)':'เชื่อมต่อฐานข้อมูลไม่ได้');
+      uploadedMap=new Map();
+      (d.lots||[]).forEach(x=>uploadedMap.set(x[0],{count:x[1],ts:x[2],size:x[3]}));
+      checkLast=Date.now();
+      live.className='live';st.textContent='อัปเดตล่าสุด '+new Date().toLocaleTimeString('th-TH');
+      setStatus('chkStatus','เทียบข้อมูลเรียบร้อย · รายงานมี '+checkRows.length+' Lot'+(checkMeta.dups?' (รวม PSN ที่ซ้ำกัน '+checkMeta.dups+' แถวแล้ว)':''),'ok');
+      renderCheck();
+    }catch(e){
+      live.className='live off';
+      const msg=(e&&e.message)||'';
+      st.textContent=msg==='หมดเวลา'?'หมดเวลา · ตรวจสอบว่า Deploy Code.gs เวอร์ชันใหม่แล้ว':'เชื่อมต่อไม่ได้';
+      if(!uploadedMap)setStatus('chkStatus',(msg==='หมดเวลา'?'ระบบไม่ตอบกลับ กรุณา Deploy Code.gs เวอร์ชันล่าสุด (มี action=lots) แล้วลองใหม่':msg||'เทียบข้อมูลไม่สำเร็จ'),'err');
+    }finally{checkBusy=false;rb.disabled=false;}
+  }
+  function setCheckFilter(f){checkFilter=f;renderCheck();}
+  function setCheckQuery(q){checkQuery=q.trim().toLowerCase();renderCheck();}
+  function renderCheck(){
+    if(!uploadedMap)return;
+    document.getElementById('chkResult').classList.remove('hidden');
+    let done=0;
+    checkRows.forEach(r=>{r.up=uploadedMap.get(r.key)||null;if(r.up)done++;});
+    const total=checkRows.length,miss=total-done,pct=total?Math.round(done/total*1000)/10:0;
+    document.getElementById('stTotal').textContent=total;
+    document.getElementById('stDone').textContent=done;
+    document.getElementById('stMiss').textContent=miss;
+    document.getElementById('stPct').textContent=pct+'%';
+    document.getElementById('stBar').style.width=pct+'%';
+    document.getElementById('chkRange').textContent=checkMeta.range?('ช่วงเวลาที่ตรวจเสร็จในรายงาน: '+checkMeta.range):'';
+    document.getElementById('chipAll').textContent='ทั้งหมด ('+total+')';
+    document.getElementById('chipMiss').textContent='✗ ยังไม่ได้ถ่าย ('+miss+')';
+    document.getElementById('chipDone').textContent='✓ ถ่ายแล้ว ('+done+')';
+    document.getElementById('chipAll').classList.toggle('active',checkFilter==='all');
+    document.getElementById('chipMiss').classList.toggle('active',checkFilter==='miss');
+    document.getElementById('chipDone').classList.toggle('active',checkFilter==='done');
+    const body=document.getElementById('chkBody');body.innerHTML='';
+    const list=[];
+    checkRows.forEach((r,i)=>{
+      if(checkFilter==='miss'&&r.up)return;
+      if(checkFilter==='done'&&!r.up)return;
+      if(checkQuery&&r.key.indexOf(checkQuery)<0)return;
+      list.push({r:r,n:i+1});
+    });
+    if(!list.length){
+      const msg=(checkFilter==='miss'&&!checkQuery&&!miss)?'🎉 ถ่ายรูปใบกระบวนงานครบทุก Lot แล้ว':'ไม่มีรายการ';
+      body.innerHTML='<tr><td colspan="7"><div class="empty">'+msg+'</div></td></tr>';
+      return;
+    }
+    const frag=document.createDocumentFragment();
+    list.forEach(x=>{
+      const r=x.r,tr=document.createElement('tr');
+      if(!r.up)tr.className='chk-miss';
+      const add=(txt,cls)=>{const td=document.createElement('td');td.textContent=(txt===''||txt==null)?'-':txt;if(cls)td.className=cls;tr.appendChild(td);return td;};
+      add(x.n,'nw');
+      const sd=document.createElement('td');sd.className='nw';
+      const b=document.createElement('span');b.className='badge '+(r.up?'good':'bad');b.textContent=r.up?'✓ ถ่ายแล้ว':'✗ ยังไม่ได้ถ่าย';
+      sd.appendChild(b);tr.appendChild(sd);
+      add(r.lot,'lotcell');add(r.size,'nw');add(r.end,'nw');
+      add(r.up?r.up.count+' รูป':'-','nw');add(r.up?r.up.ts:'-','nw');
+      frag.appendChild(tr);
+    });
+    body.appendChild(frag);
+  }
+  function copyMissing(){
+    const lots=checkRows.filter(r=>!r.up).map(r=>r.lot);
+    const btn=document.getElementById('chkCopy');
+    if(!lots.length){btn.textContent='ไม่มี Lot ที่ค้างอยู่';setTimeout(()=>{btn.textContent='คัดลอก Lot ที่ยังไม่ถ่าย';},1800);return;}
+    const text=lots.join('\n');
+    const ok=()=>{btn.textContent='คัดลอกแล้ว '+lots.length+' Lot ✓';setTimeout(()=>{btn.textContent='คัดลอก Lot ที่ยังไม่ถ่าย';},1800);};
+    const fallback=()=>{const t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();try{document.execCommand('copy');ok();}catch(e){}t.remove();};
+    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(ok,fallback);else fallback();
+  }
+  // รีเฟรชอัตโนมัติทุก 30 วินาทีขณะเปิดแท็บนี้ (พนักงานอัปโหลดเพิ่มระหว่างวัน)
+  setInterval(()=>{if(currentTab==='check'&&checkRows.length&&document.visibilityState==='visible')runCheck();},30000);
 
   async function deleteFromModal(){
     const item=modalItem;
